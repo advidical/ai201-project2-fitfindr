@@ -13,12 +13,15 @@ Build and test your three tools in `tools.py` first. Then come here.
     python agent.py          runs both example paths below
 """
 
+import traceback
+
 import config
+import obs
 import trace
 from tools import search_listings, suggest_outfit, create_fit_card
 from generate import ModelUnavailable
 from mcp_client import call_tool
-    
+
 
 # ── session state ─────────────────────────────────────────────────────────────
 
@@ -45,6 +48,9 @@ def new_session(query: str, wardrobe: dict) -> dict:
         "outfit_suggestion": None,   # what suggest_outfit returned
         "fit_card": None,            # what create_fit_card returned
         "error": None,               # set when the run ended early
+        "run_id": None,              # added by the logging layer (obs.py)
+        "timing_ms": None,           # per-step durations, added by obs.py
+        "confidence": None,          # overall confidence, added by obs.py
     }
 
 
@@ -64,6 +70,26 @@ def run_agent(query: str, wardrobe: dict) -> dict:
         The session dict. **Check session["error"] first** — if it isn't None,
         the run ended early and the later fields will still be None.
 
+        Logging adds three fields: run_id, timing_ms (per step, plus total),
+        and confidence (a score from 0 to 1, with the reasons for it).
+
+    Every run is logged to logs/fitfindr.jsonl by obs.py. If a step raises,
+    the error is logged with its type and traceback, then re-raised.
+    """
+    wardrobe_items = len((wardrobe or {}).get("items") or [])
+    run = obs.start_run(query, wardrobe_items)
+    try:
+        session = _run_loop(query, wardrobe, run)
+    except Exception as exc:  # noqa: BLE001 — logged, then re-raised unchanged
+        run.fail(exc)
+        raise
+    return run.finish(session)
+
+
+def _run_loop(query: str, wardrobe: dict, run: obs.Run) -> dict:
+    """
+    The loop itself. run_agent() wraps it with logging.
+
     ─────────────────────────────────────────────────────────────────────────
     IN UNIT 4 you come back and add two things:
 
@@ -82,14 +108,14 @@ def run_agent(query: str, wardrobe: dict) -> dict:
     count += 1
     trace.check_iterations(count)
 
-    # 3. Parse the query into a description, a size, and a max_price. 
+    # 3. Parse the query into a description, a size, and a max_price.
     # Parse with lightweight rules: size X & under $N,
     # and treat remaining words as item description
-    import re 
+    import re
     QUERY_PATTERN = re.compile(
         r"\bsize\s+(?P<size>\S+)"
-        r"|\bunder\s+\$?(?P<under>\d+(?:\.\d+)?)[,.;]*"              
-        r"|(?<!\S)\$(?P<dollar>\d+(?:\.\d+)?)[,.;]*",                
+        r"|\bunder\s+\$?(?P<under>\d+(?:\.\d+)?)[,.;]*"
+        r"|(?<!\S)\$(?P<dollar>\d+(?:\.\d+)?)[,.;]*",
         re.IGNORECASE,
     )
 
@@ -114,12 +140,19 @@ def run_agent(query: str, wardrobe: dict) -> dict:
     #    Put the results in session["search_results"].
     count += 1
     trace.check_iterations(count)
-    
+
+    search_started, search_stamp = obs.clock(), obs._now()
     results = call_tool("search_listings", parsed)
     # results = search_listings(description, size, max_price)
     session['search_results'] = results
-    search_params = parsed | {'results': session['search_results']} 
-    
+    search_params = parsed | {'results': session['search_results']}
+    run.step(
+        "search_listings", input=parsed, output=results,
+        started=search_started, timestamp=search_stamp,
+        confidence=obs.search_confidence(description, results),
+        note="branch: empty, stopping" if not results else "",
+    )
+
     # Branch on tool result: no match => give user useful ways to broaden search
     # stop before the outfit / card fit tools
     if not results:
@@ -140,26 +173,47 @@ def run_agent(query: str, wardrobe: dict) -> dict:
     # 6. Call suggest_outfit() with the selected item and the wardrobe.
     #    Put the result in session["outfit_suggestion"].
     suggest_outfit_params = {'selected_item': session["selected_item"], 'wardrobe': wardrobe}
+    outfit_started, outfit_stamp = obs.clock(), obs._now()
     try:
         session['outfit_suggestion'] = suggest_outfit(session["selected_item"], wardrobe)
         note = ""
         if not (wardrobe or {}).get("items"):
             note = "Branch: No wardrobe, give general styling advice"
         trace.step('suggest_outfit', suggest_outfit_params, session["outfit_suggestion"], note)
+        run.step(
+            "suggest_outfit", input=suggest_outfit_params,
+            output=session["outfit_suggestion"], started=outfit_started,
+            timestamp=outfit_stamp, note=note,
+            confidence=obs.outfit_confidence(session["outfit_suggestion"], wardrobe),
+        )
 
         # 7. Call create_fit_card() with the outfit and the item.
         #    Put the result in session["fit_card"].
         fit_params = {"outfit": session["outfit_suggestion"],
                       "new_item": session["selected_item"],
                      }
+        card_started, card_stamp = obs.clock(), obs._now()
         session['fit_card'] = call_tool("create_fit_card", fit_params)
         # session['fit_card'] = create_fit_card(session['outfit_suggestion'], session['selected_item'])
         trace.step('create_fit_card (via MCP)', fit_params, session["fit_card"])
+        run.step(
+            "create_fit_card", input=fit_params, output=session["fit_card"],
+            started=card_started, timestamp=card_stamp,
+            confidence=obs.caption_confidence(session["fit_card"], session["selected_item"]),
+        )
 
-    except ModelUnavailable as e:
-        import traceback
-        print("I'm sorry, but the model is not available. See trace below for more info: ")
-        traceback.print_exc()
+    except ModelUnavailable as exc:
+        # The generate layer already logged the failed model call with its
+        # traceback. Here we log the step, and give the user a readable message.
+        run.step(
+            "suggest_outfit", input=suggest_outfit_params, output=None,
+            started=outfit_started, timestamp=outfit_stamp, status="error",
+            error=obs.error_record(exc),
+        )
+        obs.warn(
+            "agent.model_unavailable", "agent", output=str(exc),
+            human="I'm sorry, but the model is not available. See the log for details.",
+        )
         session['error'] = traceback.format_exc() + \
             "Check GEMINI_API_KEY in your .env file, or create a fresh key at aistudio.google.com."
     # 8. Return the session.

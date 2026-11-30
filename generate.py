@@ -31,10 +31,10 @@ import hashlib
 import json
 import os
 import re
-import sys
 import time
 
 import config
+import obs
 
 _call_times: list[float] = []
 _session_calls = 0
@@ -112,11 +112,12 @@ def _wait_for_slot() -> None:
         # Only worth announcing if it's long enough to notice. Otherwise the
         # message reads "Waiting 0s", which looks like something went wrong.
         if sleep_for >= 1.0:
-            print(
-                f"  [rate limit] {config.REQUESTS_PER_MINUTE} requests used this "
-                f"minute. Waiting {sleep_for:.0f}s. This is normal.",
-                file=sys.stderr,
-                flush=True,
+            obs.warn(
+                "model.pacing", "generate",
+                input={"requests_this_minute": config.REQUESTS_PER_MINUTE},
+                output={"wait_s": round(sleep_for)},
+                human=(f"  [rate limit] {config.REQUESTS_PER_MINUTE} requests used this "
+                       f"minute. Waiting {sleep_for:.0f}s. This is normal."),
             )
         time.sleep(sleep_for)
         _call_times[:] = [t for t in _call_times if time.monotonic() - t < 60.0]
@@ -301,17 +302,36 @@ def generate(
     temperature = config.TEMPERATURE if temperature is None else temperature
     key = _cache_key(prompt, system, temperature)
 
+    started = obs.clock()
+    stamp = obs._now()
+    what_came_in = {
+        "prompt_preview": prompt[:200],
+        "prompt_chars": len(prompt),
+        "prompt_sha": hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:12],
+        "system_chars": len(system or ""),
+        "temperature": temperature,
+        "model": config.MODEL,
+    }
+
     if use_cache:
         hit = _cache_read(key)
         if hit is not None:
             _cache_hits += 1
+            obs.emit("model.call", "generate", timestamp=stamp, input=what_came_in,
+                     output=hit, duration_ms=obs.ms_since(started), status="cache_hit")
             return hit
 
-    _check_budget()
+    try:
+        _check_budget()
+    except QuotaGuard as exc:
+        obs.fail("model.call", "generate", exc, started=started, timestamp=stamp,
+                 input=what_came_in)
+        raise
 
     last_error: Exception | None = None
     for attempt in range(config.MAX_RETRIES):
         _wait_for_slot()
+        prompt_before, output_before = _prompt_tokens, _output_tokens
         try:
             client = _get_client()
             _call_times.append(time.monotonic())
@@ -332,6 +352,15 @@ def generate(
 
             if use_cache:
                 _cache_write(key, text)
+            obs.emit(
+                "model.call", "generate", timestamp=stamp,
+                input={**what_came_in, "attempt": attempt + 1},
+                output=text,
+                duration_ms=obs.ms_since(started),
+                status="ok" if text else "empty",
+                tokens={"prompt": _prompt_tokens - prompt_before,
+                        "output": _output_tokens - output_before},
+            )
             return text
 
         except Exception as exc:  # noqa: BLE001 — surfaced below
@@ -343,18 +372,25 @@ def generate(
                 or "rate" in message and "limit" in message
             )
             if not rate_limited:
+                obs.fail("model.call", "generate", exc, started=started, timestamp=stamp,
+                         input={**what_came_in, "attempt": attempt + 1})
                 raise ModelUnavailable(_explain(exc)) from exc
             backoff = _retry_delay(exc, attempt)
-            print(
-                f"  [rate limit] service pushed back. Waiting {backoff:.0f}s "
-                f"(attempt {attempt + 1} of {config.MAX_RETRIES}). This is "
-                f"the limiter doing its job, not a bug.",
-                file=sys.stderr,
-                flush=True,
+            obs.warn(
+                "model.rate_limited", "generate",
+                input={"attempt": attempt + 1, "max_attempts": config.MAX_RETRIES},
+                output={"backoff_s": round(backoff)},
+                error=obs.error_record(exc),
+                human=(f"  [rate limit] service pushed back. Waiting {backoff:.0f}s "
+                       f"(attempt {attempt + 1} of {config.MAX_RETRIES}). This is "
+                       f"the limiter doing its job, not a bug."),
             )
             time.sleep(backoff)
 
-    raise RuntimeError(
+    final = RuntimeError(
         f"Still rate limited after {config.MAX_RETRIES} attempts. Wait a "
         f"minute and try again — your key is fine.\nLast error: {last_error}"
     )
+    obs.fail("model.call", "generate", final, started=started, timestamp=stamp,
+             input=what_came_in)
+    raise final

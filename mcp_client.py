@@ -34,6 +34,7 @@ from pathlib import Path
 import os, tempfile
 import config
 import generate
+import obs
 
 SERVER = Path(__file__).parent / "mcp_server.py"
 
@@ -61,19 +62,25 @@ def call_tool(name: str, arguments: dict):
     """
     fd, usage_path = tempfile.mkstemp(suffix=".jsonl")
     os.close(fd)
-    try:
-        return asyncio.run(_call(name, arguments, usage_path))
-    except MCPError:
-        raise
-    except Exception as exc:  # noqa: BLE001
-        raise MCPError(
-            f"Couldn't call '{name}' over MCP: {_root(exc)}\n"
-            f"Check that mcp_server.py runs on its own first:\n"
-            f"    python mcp_server.py\n"
-            f"If it exits immediately with an error, fix that before coming back here."
-        ) from exc
-    finally:
-        _fold_usage(usage_path)
+    # Logged on exit whether it worked or not: the duration here includes
+    # starting the server process, which is most of an MCP call's cost.
+    with obs.stage("mcp.call_tool", "mcp_client",
+                   input={"tool": name, "arguments": arguments}) as rec:
+        try:
+            value = asyncio.run(_call(name, arguments, usage_path))
+        except MCPError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise MCPError(
+                f"Couldn't call '{name}' over MCP: {_root(exc)}\n"
+                f"Check that mcp_server.py runs on its own first:\n"
+                f"    python mcp_server.py\n"
+                f"If it exits immediately with an error, fix that before coming back here."
+            ) from exc
+        finally:
+            _fold_usage(usage_path)
+        rec["output"] = value
+        return value
 
 
 def _fold_usage(path: str) -> None:
@@ -102,6 +109,7 @@ async def _call(name, arguments, usage_path):
         args=[str(SERVER)],
         env={**os.environ,
             "FITFINDR_USAGE_FILE": usage_path,
+            "FITFINDR_RUN_ID": obs.current_run_id() or "",
             "AI201_CACHE": "1" if config.CACHE_ENABLED else "0"},
     )
 

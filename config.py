@@ -89,6 +89,15 @@ MAX_RETRIES = 5
 CACHE_DIR = ROOT / ".cache"
 
 
+# ─── Logging ─────────────────────────────────────────────────────────────────
+# Structured JSON lines, one record per event. See obs.py for the fields.
+# Written by every process in a run, including the MCP server it spawns.
+
+LOG_DIR = ROOT / "logs"
+LOG_FILE = LOG_DIR / "fitfindr.jsonl"
+LOG_LEVEL = os.getenv("AI201_LOG_LEVEL", "INFO")
+
+
 # ─── Paths ───────────────────────────────────────────────────────────────────
 
 DATA_DIR = ROOT / "data"

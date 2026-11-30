@@ -27,10 +27,11 @@ web server has to be. The reason is worth reading before you deploy: see the
 note above `_one_at_a_time` below — it also decides which gunicorn worker you
 can use.
 
-⚠️ There is deliberately NO logging, NO timing and NO request counting in this
-file. That is unit 9's follow-along: you instrument this yourself, first, and
-then deploy it. A structured log you were handed teaches you nothing about
-what belongs in one — and the timing field is the one everybody skips.
+Logging: every /ask writes one structured `http.request` record to
+logs/fitfindr.jsonl (see obs.py), with the request id, what came in, what went
+out, how long it took, and the run id it belongs to. Read it with
+`python report.py`. The record is written by the wrapper around the route; the
+agent logic is untouched.
 """
 
 import os
@@ -43,6 +44,7 @@ import config  # noqa: F401
 
 from flask import Flask, jsonify, request
 
+import obs
 from agent import run_agent
 from utils.data_loader import get_example_wardrobe
 
@@ -100,6 +102,48 @@ def health():
 @app.post("/ask")
 def ask():
     """
+    Run the agent on one query, and log the request.
+
+    Wraps _ask_impl(): the HTTP outcome is logged as one `http.request` record,
+    whatever happened inside. The agent's own records carry the same request_id.
+    """
+    request_id = obs.new_id("req_")
+    obs.bind_request(request_id)
+    started, stamp = obs.clock(), obs._now()
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        payload = {}
+    query_in = (payload.get("query") or "").strip() if isinstance(payload.get("query"), str) else ""
+
+    # _ask_impl returns a bare response or a (body, status) tuple; normalise it.
+    response = app.make_response(_ask_impl())
+
+    status = response.status_code
+    body = response.get_json(silent=True) or {}
+    confidence = body.get("confidence") or {}
+    error = None
+    if status >= 400:
+        error = {"type": "HTTPError", "message": str(body.get("error", ""))[:500],
+                 "traceback": None}
+    obs.emit(
+        "http.request", "serve", timestamp=stamp,
+        input={"method": "POST", "path": "/ask", "query": query_in,
+               "wardrobe_given": isinstance(payload.get("wardrobe"), dict)},
+        output={"http_status": status, "run_id": body.get("run_id"),
+                "found": (body.get("selected_item") or {}).get("title"),
+                "stopped": body.get("error") is not None and status < 400},
+        duration_ms=obs.ms_since(started),
+        status="ok" if status < 400 else "error",
+        confidence=confidence or None,
+        error=error,
+        http_status=status,
+    )
+    return response
+
+
+def _ask_impl():
+    """
     Run the agent on one query.
 
     In:   {"query": "...", "wardrobe": {...}}   wardrobe optional — leave it
@@ -129,11 +173,11 @@ def ask():
     # so the note is occasionally missed — which costs nothing, because
     # nothing depends on it.
     if _one_at_a_time.locked():
-        print(
-            "  [serve] another request is still running. This one is waiting "
-            "its turn — serve.py handles one at a time, on purpose.",
-            file=sys.stderr,
-            flush=True,
+        obs.warn(
+            "serve.queued", "serve",
+            input={"query": query},
+            human=("  [serve] another request is still running. This one is waiting "
+                   "its turn — serve.py handles one at a time, on purpose."),
         )
 
     failure = None

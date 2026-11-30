@@ -59,6 +59,7 @@ works with a direct call, and **a documented failure earns the point in full.**
 
 from mcp.server.fastmcp import FastMCP
 
+import obs
 from tools import search_listings as _search_listings_impl
 from tools import create_fit_card as _create_fit_card_impl  # noqa: F401 — you'll use this below
 
@@ -80,7 +81,13 @@ def search_listings(
      size(string) and a price ceiling(float).It returns an empty list if it could not find any
      matching listings.
     """
-    return _search_listings_impl(description, size, max_price)
+    with obs.stage("tool.search_listings", "mcp_server", input={
+        "description": description, "size": size, "max_price": max_price,
+    }) as rec:
+        results = _search_listings_impl(description, size, max_price)
+        rec["output"] = results
+        rec["confidence"] = obs.search_confidence(description, results)
+        return results
 
 import json, os
 import generate
@@ -102,10 +109,16 @@ def create_fit_card(outfit: str, new_item: dict) -> str:
     rather raising an exception.
     """
     before = generate.snapshot()
-    try:
-        return _create_fit_card_impl(outfit, new_item)
-    finally:                           # also report calls that failed partway
-        _report_usage(before)
+    with obs.stage("tool.create_fit_card", "mcp_server", input={
+        "outfit": outfit, "new_item": new_item,
+    }) as rec:
+        try:
+            caption = _create_fit_card_impl(outfit, new_item)
+            rec["output"] = caption
+            rec["confidence"] = obs.caption_confidence(caption, new_item)
+            return caption
+        finally:                       # also report calls that failed partway
+            _report_usage(before)
 #
 # ──────────────────────────────────────────────────────────────────────────────
 #
