@@ -551,7 +551,7 @@ _Moment 1_: I used it to generate the logging code to give me the timestamp, i/o
 of the codebase. I got that via modified code & 2 new py files (obs & report). I didn't change anything
 since it worked as is
 
-_Moment2_: Used claude to run clean checkout for new logging code plus test with serve.py + gunicorn, including
+_Moment 2_: Used claude to run clean checkout for new logging code plus test with serve.py + gunicorn, including
 a run record & modified running.md to have the run path documented. didn't change anything.
 
 📖 **How to run this project: [RUNNING.md](RUNNING.md)**
