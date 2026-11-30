@@ -491,4 +491,26 @@ edge cases for when prefix 'size' is not given, so that a query like
 
 ---
 
+## Capstone
+
+**What This Extends:**
+Fitfindr is extended to run via flask as a local server with logging implemented to monitor
+runs & see how the code runs in states of success/failure.
+
+**The Shape:**
+Shape A: Deploy & Insturmentation. I decided any feature or hardened capability extension
+is out of scope.
+
+**Running it**
+Running it locally
+
+**Instrumentation**
+
+**How I used AI**
+
+_Moment 1_: I used it to generate the logging code to give me the timestamp, i/o, & model responses
+of the codebase. I got that via modified code & 2 new py files (obs & report). I cleaned up the code
+
+_Moment2_:
+
 📖 **How to run this project: [RUNNING.md](RUNNING.md)**
