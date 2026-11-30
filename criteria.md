@@ -140,9 +140,7 @@ getting the best match instead (hindsight is 20/20).
 
 ## 1. Run records errors & warnings
 
-For runs that produce an error or warning in the model or system: have it produce a log entry
-with a level of 'error'/'warning' w/ the following info: what step it occured in the system,
-what caused the error. 5 out of 5 runs that end in error should fulfill this criteria
+Every run that ends with status error writes at least one log record with level ERROR or WARNING that includes a step field naming the pipeline stage and a non-empty error field with the exception type and message. 5 of 5 error-ending runs must meet this criteria.
 
 **Why this target:**
 I want to ensure that my system properly captures my failure path for traceability purposes
@@ -151,9 +149,7 @@ I want to ensure that my system properly captures my failure path for traceabili
 
 ## 2. Most responses come under 5 seconds (warm)
 
-4 out of 5 responses from my system should come back with a result under 5 seconds
-from start (when the run actually starts working, not when system first receives it and
-queues it)
+For 5 consecutive requests to POST /ask made after the first request has finished, at least 4 return HTTP 200 with duration_ms under 5000. duration_ms is measured from the start of run_agent, not from when the request arrived.
 
 **Why this target:**
 I want to make sure my system is running efficiently while also giving room for
@@ -164,8 +160,7 @@ account for http requests where requests to system are waiting to start.
 
 ## 3. System is able to run service
 
-The extension should be able to run serve.py & create the development server every time
-without fail under clean checkout. 5 out of 5 runs should result in Fitfindr successfully creating the server.
+On 5 fresh clones of the repo, following only the steps in RUNNING.md, python serve.py starts and POST /ask returns a JSON response (any status code) within 60 seconds of startup. 5 of 5 must pass.
 
 **Why this target:**
 I want to make sure my system is able to run the server on local host on any machine locally
@@ -175,8 +170,7 @@ to ensure I can safely try to extend to hosting in the future.
 
 ## 4. System is able to queue requests and serve them
 
-System should be able to serve http requests one at a time and display when request is waiting
-on another request to finish at all times. 5 out of 5 times
+When 2 requests are sent at the same time, the first one returns and the second one logs that another request is still running before it starts. Their http.request log records do not overlap in time. 5 of 5 trials must pass.
 
 **Why this target:**
 I want to ensure my system is able to process http requests properly without fail
@@ -185,12 +179,8 @@ their time versus requests waiting their turn.
 
 ---
 
-## 5. System is able to run with less than 512 MB of Memory
+## 5. System is able to run with 512 MB budget for hosting purposes
 
-System should reliably be able to use less than 512 MB of memory for the local
-hosting service for every run, with wiggle room of around 12 MB at minimum.
-so all runs should be at most ~500 MB. 5 out 5 times
+While python serve.py handles 5 consecutive POST /ask requests that each complete all three tools, the peak combined resident memory (RSS) of the serve.py process and its child processes stays at or below 470 MB. Memory is sampled every 0.5 s. 5 of 5 runs must pass.
 
-**Why this target:**
-I want to ensure my system is able to be hosted on a small hosted system
-(initially for hosted deployment reasons for stretch feature).
+Why this target: The host's limit is 512 MB, and I want 12 MB of headroom, which leaves 500 MB. Gunicorn adds a master process that serve.py doesn't have, so I reserve about 30 MB for it, which gives 470 MB. Passing locally is evidence the app should fit under gunicorn, not proof, because gunicorn won't run on Windows.
