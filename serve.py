@@ -167,8 +167,7 @@ def _ask_impl():
     # indistinguishable from the outside — which is how people conclude the
     # deployment is broken when it is behaving exactly as designed.
     #
-    # This is NOT the logging you add in the follow-along. It prints nothing
-    # on the normal path, carries no timing and counts nothing; it says only
+    # It prints nothing on the normal path, carries no timing and counts nothing; it says only
     # that this request had to wait. `locked()` can be a moment out of date,
     # so the note is occasionally missed — which costs nothing, because
     # nothing depends on it.

@@ -502,15 +502,56 @@ Shape A: Deploy & Insturmentation. I decided any feature or hardened capability 
 is out of scope.
 
 **Running it**
-Running it locally
+Running it locally with `python serve.py`, which listens on `PORT` (default `5000`).
+
+**Setup for hosting**
+
+- Start command: `gunicorn serve:app` (a synchronous worker; do not use `-k gevent` or `-k eventlet`, because `mcp_client.call_tool` uses `asyncio.run()`).
+- Required env var: `PORT`, set by the host. Do not hard-code a port.
+- Secrets: the model API key lives in `.env` locally and must be set as an environment variable on the host. `.env` is not deployed.
+- Routes: `POST /ask` runs the agent and returns JSON with `run_id`, `found`, and `stopped`. Requests are handled one at a time on purpose.
+- Verified from a clean checkout using `gunicorn serve:app` (see `results/run_2026-11-30_serve_clean_checkout.md`). Full steps are in [RUNNING.md](RUNNING.md).
 
 **Instrumentation**
+Each log record holds at least the timestamp, input, output, and duration, as well as
+system specifics. Logs are written to `logs/fitfindr.jsonl` (324 records as of this writing).
+
+First 10 log entries, pasted unedited from `logs/fitfindr.jsonl` (one full run plus its HTTP record):
+
+```json
+{"timestamp": "2026-11-30T05:06:25.637+00:00", "level": "INFO", "event": "run.start", "component": "agent", "run_id": "run_892b48524a20", "request_id": "req_bae7f5ea4d9f", "input": {"query": "designer ballgown size XXS under $5", "wardrobe_items": 10}, "output": null, "duration_ms": null, "status": "ok", "confidence": null, "error": null}
+{"timestamp": "2026-11-30T05:06:27.862+00:00", "level": "INFO", "event": "tool.search_listings", "component": "mcp_server", "run_id": "run_892b48524a20", "request_id": null, "input": {"description": "designer ballgown", "size": "XXS", "max_price": 5.0}, "output": [], "duration_ms": 0.6, "status": "ok", "confidence": {"score": 0.0, "label": "low", "reasons": ["no listings matched"]}, "error": null}
+{"timestamp": "2026-11-30T05:06:25.644+00:00", "level": "INFO", "event": "mcp.call_tool", "component": "mcp_client", "run_id": "run_892b48524a20", "request_id": "req_bae7f5ea4d9f", "input": {"tool": "search_listings", "arguments": {"description": "designer ballgown", "size": "XXS", "max_price": 5.0}}, "output": [], "duration_ms": 2359.4, "status": "ok", "confidence": null, "error": null}
+{"timestamp": "2026-11-30T05:06:25.643+00:00", "level": "INFO", "event": "step", "component": "agent", "run_id": "run_892b48524a20", "request_id": "req_bae7f5ea4d9f", "input": {"description": "designer ballgown", "size": "XXS", "max_price": 5.0}, "output": [], "duration_ms": 2360.6, "status": "ok", "confidence": {"score": 0.0, "label": "low", "reasons": ["no listings matched"]}, "error": null, "step": "search_listings", "note": "branch: empty, stopping"}
+{"timestamp": "2026-11-30T05:06:25.637+00:00", "level": "INFO", "event": "run.finish", "component": "agent", "run_id": "run_892b48524a20", "request_id": "req_bae7f5ea4d9f", "input": "designer ballgown size XXS under $5", "output": {"found": null, "stopped": true, "fit_card_chars": 0}, "duration_ms": 2366.8, "status": "stopped", "confidence": {"score": 0.0, "label": "low", "reasons": ["weakest step: 0.0 (low)", "no listings matched"]}, "error": null, "steps": 1}
+{"timestamp": "2026-11-30T05:06:25.637+00:00", "level": "INFO", "event": "http.request", "component": "serve", "run_id": "run_892b48524a20", "request_id": "req_bae7f5ea4d9f", "input": {"method": "POST", "path": "/ask", "query": "designer ballgown size XXS under $5", "wardrobe_given": false}, "output": {"http_status": 200, "run_id": "run_892b48524a20", "found": null, "stopped": true}, "duration_ms": 2367.5, "status": "ok", "confidence": {"label": "low", "reasons": ["weakest step: 0.0 (low)", "no listings matched"], "score": 0.0}, "error": null, "http_status": 200}
+{"timestamp": "2026-11-30T05:06:28.005+00:00", "level": "INFO", "event": "http.request", "component": "serve", "run_id": "run_892b48524a20", "request_id": "req_5c792cd4ffb3", "input": {"method": "POST", "path": "/ask", "query": "", "wardrobe_given": false}, "output": {"http_status": 400, "run_id": null, "found": null, "stopped": false}, "duration_ms": 0.1, "status": "error", "confidence": null, "error": {"type": "HTTPError", "message": "Send JSON with a 'query' field, e.g. {\"query\": \"vintage graphic tee under $30\"}", "traceback": null}, "http_status": 400}
+{"timestamp": "2026-11-30T05:06:28.781+00:00", "level": "INFO", "event": "run.start", "component": "agent", "run_id": "run_d4e37921930a", "request_id": null, "input": {"query": "vintage graphic tee under $30", "wardrobe_items": 10}, "output": null, "duration_ms": null, "status": "ok", "confidence": null, "error": null}
+{"timestamp": "2026-11-30T05:06:30.922+00:00", "level": "INFO", "event": "tool.search_listings", "component": "mcp_server", "run_id": "run_d4e37921930a", "request_id": null, "input": {"description": "vintage graphic tee", "size": null, "max_price": 30.0}, "output": {"count": 3, "top": ["Graphic Tee — 2003 Tour Bootleg Style", "Vintage Band Tee — Faded Grey", "Y2K Baby Tee — Butterfly Print"]}, "duration_ms": 4.3, "status": "ok", "confidence": {"score": 1.0, "label": "high", "reasons": ["3 of 3 description words found in top match", "3 candidate(s)"]}, "error": null}
+{"timestamp": "2026-11-30T05:06:28.783+00:00", "level": "INFO", "event": "mcp.call_tool", "component": "mcp_client", "run_id": "run_d4e37921930a", "request_id": null, "input": {"tool": "search_listings", "arguments": {"description": "vintage graphic tee", "size": null, "max_price": 30.0}}, "output": {"count": 3, "top": ["Graphic Tee — 2003 Tour Bootleg Style", "Vintage Band Tee — Faded Grey", "Y2K Baby Tee — Butterfly Print"]}, "duration_ms": 2365.5, "status": "ok", "confidence": null, "error": null}
+```
+
+**What it Costs**
+
+The real cost of this system is model tokens, because each model call is a billed request. Averages are over the 25 runs that finished with `status: ok` in `logs/fitfindr.jsonl`. The 7 `stopped` runs make no model calls and are left out.
+
+| Measure                              | Per successful run (average) |
+| ------------------------------------ | ---------------------------- |
+| Model calls                          | 2.0                          |
+| Prompt tokens                        | ~711                         |
+| Output tokens                        | ~180                         |
+| Total tokens                         | ~891                         |
+| Wall time (`run.finish` duration_ms) | 7.3 s mean, 5.4 s median     |
+
+Token totals come from the `tokens` field on each `model.call` record: 50 successful calls, 17,777 prompt tokens and 4,496 output tokens in total. Seconds are from `run.finish`. Also in the log: 3 `model.rate_limited` warnings and 1 failed call from an invalid API key (`400 API_KEY_INVALID`).
 
 **How I used AI**
 
 _Moment 1_: I used it to generate the logging code to give me the timestamp, i/o, & model responses
-of the codebase. I got that via modified code & 2 new py files (obs & report). I cleaned up the code
+of the codebase. I got that via modified code & 2 new py files (obs & report). I didn't change anything
+since it worked as is
 
-_Moment2_:
+_Moment2_: Used claude to run clean checkout for new logging code plus test with serve.py + gunicorn, including
+a run record & modified running.md to have the run path documented. didn't change anything.
 
 📖 **How to run this project: [RUNNING.md](RUNNING.md)**

@@ -135,3 +135,62 @@ getting the best match instead (hindsight is 20/20).
      A number you missed stays where it is, gets diagnosed, and gets a fix
      attempted. That's where the points are.
      ───────────────────────────────────────────────────────────────────────── -->
+
+# Acceptance criteria — FitFindr Extension Unit 9
+
+## 1. Run records errors & warnings
+
+For runs that produce an error or warning in the model or system: have it produce a log entry
+with a level of 'error'/'warning' w/ the following info: what step it occured in the system,
+what caused the error. 5 out of 5 runs that end in error should fulfill this criteria
+
+**Why this target:**
+I want to ensure that my system properly captures my failure path for traceability purposes
+
+---
+
+## 2. Most responses come under 5 seconds (warm)
+
+4 out of 5 responses from my system should come back with a result under 5 seconds
+from start (when the run actually starts working, not when system first receives it and
+queues it)
+
+**Why this target:**
+I want to make sure my system is running efficiently while also giving room for
+runs with errors or runs with timeouts that triggers rate limiting. Also need to
+account for http requests where requests to system are waiting to start.
+
+---
+
+## 3. System is able to run service
+
+The extension should be able to run serve.py & create the development server every time
+without fail under clean checkout. 5 out of 5 runs should result in Fitfindr successfully creating the server.
+
+**Why this target:**
+I want to make sure my system is able to run the server on local host on any machine locally
+to ensure I can safely try to extend to hosting in the future.
+
+---
+
+## 4. System is able to queue requests and serve them
+
+System should be able to serve http requests one at a time and display when request is waiting
+on another request to finish at all times. 5 out of 5 times
+
+**Why this target:**
+I want to ensure my system is able to process http requests properly without fail
+and show that it is handling requests to differentiate between requests that are taking
+their time versus requests waiting their turn.
+
+---
+
+## 5. System is able to run with less than 512 MB of Memory
+
+System should reliably be able to use less than 512 MB of memory for the local
+hosting service for every run, with wiggle room of around 12 MB at minimum.
+so all runs should be at most ~500 MB. 5 out 5 times
+
+**Why this target:**
+I want to ensure my system is able to be hosted on a small hosted system
+(initially for hosted deployment reasons for stretch feature).
